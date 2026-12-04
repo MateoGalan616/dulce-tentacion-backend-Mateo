@@ -1,0 +1,187 @@
+// Prisma Schema - Dulce Tentación (PostgreSQL 16 Relational Database)
+// Alineado exactamente con la base de datos dulce_tentacion_db en PostgreSQL 16
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// 1. Roles y Usuarios (RBAC)
+model User {
+  id           String   @id
+  username     String   @unique
+  name         String
+  ci           String
+  role         String
+  roleName     String?  @map("role_name")
+  tokenVersion Int      @default(1) @map("token_version")
+  permissions  Json     @default("{\"recipes\": false, \"dashboard\": true, \"inventory\": false, \"sales_pos\": false, \"cash_expenses\": false}")
+  passwordHash String   @map("password_hash")
+  isActive     Boolean  @default(true) @map("is_active")
+  createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt    DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+  sales        Sale[]
+
+  @@map("users")
+}
+
+// 2. Catálogo de Dulces y Bandejas Surtidas ($5 y $10)
+model Product {
+  id           String     @id
+  name         String
+  description  String?
+  category     String
+  price        Decimal    @db.Decimal(10, 2)
+  costEstimate Decimal    @default(0.00) @map("cost_estimate") @db.Decimal(10, 2)
+  stock        Int        @default(0)
+  minStock     Int        @default(0) @map("min_stock")
+  recipeId     String?    @map("recipe_id")
+  image        String?
+  badge        String?
+  isTray       Boolean    @default(false) @map("is_tray")
+  trayPieces   Int?       @map("tray_pieces")
+  isActive     Boolean    @default(true) @map("is_active")
+  createdAt    DateTime   @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt    DateTime   @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+  saleItems    SaleItem[]
+  recipes      Recipe[]
+
+  @@map("products")
+}
+
+// 3. Almacén de Materias Primas e Insumos
+model RawMaterial {
+  id                String             @id
+  name              String
+  category          String
+  unit              String
+  stock             Decimal            @default(0.00) @db.Decimal(10, 2)
+  minStock          Decimal            @default(0.00) @map("min_stock") @db.Decimal(10, 2)
+  costUnit          Decimal            @default(0.0000) @map("cost_unit") @db.Decimal(10, 4)
+  createdAt         DateTime           @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt         DateTime           @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+  recipeIngredients RecipeIngredient[]
+
+  @@map("raw_materials")
+}
+
+// 4. Recetas Tradicionales de la Abuela (1940) y Ensamble de Bandejas
+model Recipe {
+  id               String             @id
+  productId        String             @map("product_id")
+  product          Product            @relation(fields: [productId], references: [id])
+  name             String
+  yieldQty         Decimal            @default(1.00) @map("yield_qty") @db.Decimal(10, 2)
+  prepTime         String?            @map("prep_time")
+  cookingMethod    String?            @map("cooking_method")
+  createdAt        DateTime           @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt        DateTime           @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+  ingredients      RecipeIngredient[]
+  productionOrders ProductionOrder[]
+
+  @@map("recipes")
+}
+
+model RecipeIngredient {
+  id          Int         @id @default(autoincrement())
+  recipeId    String      @map("recipe_id")
+  recipe      Recipe      @relation(fields: [recipeId], references: [id], onDelete: Cascade)
+  materialId  String      @map("material_id")
+  rawMaterial RawMaterial @relation(fields: [materialId], references: [id])
+  qty         Decimal     @db.Decimal(10, 2)
+  unit        String
+  createdAt   DateTime    @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  @@unique([recipeId, materialId], map: "uq_recipe_material")
+  @@map("recipe_ingredients")
+}
+
+// 5. Órdenes de Producción y Ensamble
+model ProductionOrder {
+  id            String   @id @default(uuid())
+  code          String   @unique
+  date          DateTime @default(now())
+  recipeId      String
+  recipe        Recipe   @relation(fields: [recipeId], references: [id])
+  batches       Int      @default(1)
+  yieldQty      Int
+  responsibleId String
+  status        String   @default("COMPLETADO")
+  notes         String?
+  createdAt     DateTime @default(now())
+
+  @@map("production_orders")
+}
+
+// 6. Ventas y Comprobantes / Recibos
+model Sale {
+  id              String     @id
+  receiptNumber   String     @unique @map("receipt_number")
+  saleTimestamp   DateTime   @default(now()) @map("sale_timestamp") @db.Timestamptz(6)
+  saleDateDisplay String?    @map("sale_date_display")
+  customer        String
+  customerCI      String     @map("customer_ci")
+  creditor        String     @default("LUPE MARIELA SALINAS RÍOS - DULCE TENTACIÓN")
+  creditorRUC     String     @default("0102030405001") @map("creditor_ruc")
+  seller          String
+  sellerRole      String?    @map("seller_role")
+  sellerId        String?    @map("seller_id")
+  sellerUser      User?      @relation(fields: [sellerId], references: [id])
+  paymentMethod   String     @map("payment_method")
+  subtotal        Decimal    @default(0.00) @db.Decimal(10, 2)
+  discount        Decimal    @default(0.00) @db.Decimal(10, 2)
+  tax             Decimal    @default(0.00) @db.Decimal(10, 2)
+  total           Decimal    @default(0.00) @db.Decimal(10, 2)
+  cashReceived    Decimal?   @default(0.00) @map("cash_received") @db.Decimal(10, 2)
+  changeGiven     Decimal?   @default(0.00) @map("change_given") @db.Decimal(10, 2)
+  note            String?
+  synced          Boolean    @default(true)
+  createdAt       DateTime   @default(now()) @map("created_at") @db.Timestamptz(6)
+  items           SaleItem[]
+
+  @@map("sales")
+}
+
+model SaleItem {
+  id          Int     @id @default(autoincrement())
+  saleId      String  @map("sale_id")
+  sale        Sale    @relation(fields: [saleId], references: [id], onDelete: Cascade)
+  productId   String  @map("product_id")
+  product     Product @relation(fields: [productId], references: [id])
+  productName String  @map("product_name")
+  qty         Decimal @db.Decimal(10, 2)
+  unitPrice   Decimal @map("unit_price") @db.Decimal(10, 2)
+  total       Decimal @db.Decimal(10, 2)
+
+  @@map("sale_items")
+}
+
+// 7. Control de Caja, Ingresos y Gastos
+model CashMovement {
+  id           String   @id
+  movementDate DateTime @default(now()) @map("movement_date") @db.Timestamptz(6)
+  type         String
+  category     String
+  description  String?
+  amount       Decimal  @db.Decimal(10, 2)
+  proofNumber  String?  @map("proof_number")
+  responsible  String?
+  createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  @@map("cash_movements")
+}
+
+model AuditLog {
+  id           Int      @id @default(autoincrement())
+  logTimestamp DateTime @default(now()) @map("log_timestamp") @db.Timestamptz(6)
+  username     String?
+  action       String
+  details      String?
+  createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  @@map("audit_logs")
+}
